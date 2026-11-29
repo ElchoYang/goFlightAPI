@@ -1,0 +1,197 @@
+{
+  "info": {
+    "name": "goFlight Push API",
+    "_postman_id": "8f2b3c41-9f0e-4b7a-9c1d-goflight0001",
+    "description": "goFlight 推送后端测试集合。\n\n顺序：⓪ 换 JWT（其余请求用集合级 Bearer 鉴权）→ ① 上报 token → ② 发测试推送 → ③ 用 ticketId 查回执。\n\n注意：token 必须是 ExponentPushToken[...]，不是 FCM/APNs 的 deviceToken。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "apiKey", "value": "dev-goflight-key", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "deviceId", "value": "sim-ios-01", "type": "string" },
+    { "key": "pushToken", "value": "ExponentPushToken[xxxxxxxxxxxxxxxxxxxx]", "type": "string" },
+    { "key": "ticketId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "鉴权",
+      "item": [
+        {
+          "name": "0. 换 JWT",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"apiKey\": \"{{apiKey}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/token",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "token"]
+            },
+            "description": "唯一不需要 token 的接口。把返回的 token 写进集合变量，后续请求自动带上 Authorization: Bearer。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.token) {",
+                  "  pm.collectionVariables.set('token', body.token);",
+                  "  console.log('token saved, expiresIn =', body.expiresIn);",
+                  "} else {",
+                  "  console.warn('换 token 失败:', pm.response.text());",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "0b. 查看当前身份",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "me"]
+            },
+            "description": "调试用：确认 Bearer token 生效，返回 subject 与权限。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "设备",
+      "item": [
+        {
+          "name": "1. 上报 / 更新设备 token",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceId\": \"{{deviceId}}\",\n  \"pushToken\": \"{{pushToken}}\",\n  \"platform\": \"ANDROID\",\n  \"appVersion\": \"1.0\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{baseUrl}}/api/devices", "host": ["{{baseUrl}}"], "path": ["api", "devices"] },
+            "description": "幂等：同一 deviceId 重复调用只更新 token；pushToken 相同但 deviceId 变了（重装）也会复用同一行，避免重复推送。platform 取 ANDROID / IOS。"
+          }
+        },
+        {
+          "name": "2. 设备列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/devices", "host": ["{{baseUrl}}"], "path": ["api", "devices"] },
+            "description": "确认哪些设备 enabled=true，会被 /api/push/test 命中。"
+          }
+        },
+        {
+          "name": "3. 停用设备",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/devices/{{deviceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "devices", "{{deviceId}}"]
+            },
+            "description": "逻辑停用，不删数据。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "推送",
+      "item": [
+        {
+          "name": "4. 测试推送（发给已注册设备）",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"来自 goFlightAPI 的测试推送\",\n  \"body\": \"如果你看到这条，说明服务端到端链路通了\",\n  \"deviceId\": \"{{deviceId}}\",\n  \"data\": { \"screen\": \"MyTripsTab\" }\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{baseUrl}}/api/push/test", "host": ["{{baseUrl}}"], "path": ["api", "push", "test"] },
+            "description": "deviceId 留空则发给所有 enabled 设备。Android 固定走 default 渠道。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.tickets && body.tickets[0] && body.tickets[0].id) {",
+                  "  pm.collectionVariables.set('ticketId', body.tickets[0].id);",
+                  "  console.log('ticketId =', body.tickets[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. 按 token 直接发（调试）",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"to\": [\"{{pushToken}}\"],\n  \"title\": \"直接按 token 发\",\n  \"body\": \"不查设备表，适合临时验证 token\",\n  \"channelId\": \"default\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{baseUrl}}/api/push/send", "host": ["{{baseUrl}}"], "path": ["api", "push", "send"] },
+            "description": "to 支持数组，单次最多 100 个。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.tickets && body.tickets[0] && body.tickets[0].id) {",
+                  "  pm.collectionVariables.set('ticketId', body.tickets[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. 查询送达回执",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ids\": [\"{{ticketId}}\"]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/push/receipts",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "push", "receipts"]
+            },
+            "description": "status=ok 只代表受理；这里才能看到 DeviceNotRegistered / InvalidCredentials 等真实失败原因。"
+          }
+        }
+      ]
+    }
+  ]
+}
